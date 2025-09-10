@@ -1,0 +1,805 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Conversational Analyst</title>
+    <style></style>
+
+    <!-- Tailwind + Typography -->
+    <script src="https://cdn.tailwindcss.com?plugins=typography"></script>
+    <!-- React -->
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- Markdown + Sanitize -->
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dompurify@3.0.5/dist/purify.min.js"></script>
+
+    <style>
+      :root {
+        --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+          "Liberation Mono", "Courier New", monospace;
+      }
+      .shadow-smooth {
+        box-shadow: 0 10px 30px rgba(2, 6, 23, 0.06);
+      }
+      .glass {
+        background: rgba(255, 255, 255, 0.85);
+        backdrop-filter: blur(8px);
+      }
+      .fade-in {
+        animation: fade 0.18s ease-out;
+      }
+      @keyframes fade {
+        from {
+          opacity: 0;
+          transform: translateY(2px);
+        }
+        to {
+          opacity: 1;
+          transform: none;
+        }
+      }
+      .caret {
+        border-right: 0.12em solid #2563eb;
+        animation: blink 0.9s step-end infinite;
+      }
+      @keyframes blink {
+        50% {
+          border-color: transparent;
+        }
+      }
+    </style>
+  </head>
+  <body class="bg-slate-50 text-slate-900">
+    <div id="root"></div>
+
+    <script type="text/babel">
+      const { useState, useEffect, useMemo, useRef } = React;
+
+      /* ================== Config (hidden from UI) ================== */
+      const ENDPOINTS = {
+        chat: "/edge_ai/conversational_analyst", // POST: streams assistant reply
+        apps: "/app_names", // GET: ["app1","app2",...]
+      };
+
+      const PRESETS = {
+        ceo_brief: {
+          tag: "CEO Brief",
+          review_type: "Executive",
+          engine_modes: ["Descriptive", "Prescriptive"],
+        },
+        exec_risk_radar: {
+          tag: "Exec Risk Radar",
+          review_type: "Executive",
+          engine_modes: ["Diagnostic", "Prescriptive"],
+        },
+        board_snapshot: {
+          tag: "Board Snapshot",
+          review_type: "Executive",
+          engine_modes: ["Descriptive"],
+        },
+        ops_standups: {
+          tag: "Ops Standups",
+          review_type: "Operational",
+          engine_modes: ["Descriptive", "Prescriptive"],
+        },
+        sre_triage: {
+          tag: "SRE Triage",
+          review_type: "Operational",
+          engine_modes: ["Diagnostic", "Prescriptive"],
+        },
+        capacity_watch: {
+          tag: "Capacity Watch",
+          review_type: "Operational",
+          engine_modes: ["Predictive", "Prescriptive"],
+        },
+        on_call_pager: {
+          tag: "On-call Pager",
+          review_type: "Operational",
+          engine_modes: ["Diagnostic"],
+        },
+        eng_deep_dive: {
+          tag: "Eng Deep Dive",
+          review_type: "Technical",
+          engine_modes: ["Descriptive", "Diagnostic", "Predictive"],
+        },
+        perf_tuning_kit: {
+          tag: "Perf Tuning Kit",
+          review_type: "Technical",
+          engine_modes: ["Diagnostic", "Prescriptive"],
+        },
+        forecast_and_plan: {
+          tag: "Forecast & Plan",
+          review_type: "Technical",
+          engine_modes: ["Predictive", "Prescriptive"],
+        },
+        analyst_story: {
+          tag: "Analyst Story",
+          review_type: "Analytical",
+          engine_modes: ["Descriptive", "Diagnostic"],
+        },
+        trend_what_if: {
+          tag: "Trend + What-if",
+          review_type: "Analytical",
+          engine_modes: ["Descriptive", "Predictive"],
+        },
+        rca_report: {
+          tag: "RCA Report",
+          review_type: "Analytical",
+          engine_modes: ["Diagnostic"],
+        },
+        optimization_playbook: {
+          tag: "Optimization Playbook",
+          review_type: "Analytical",
+          engine_modes: ["Prescriptive"],
+        },
+      };
+
+      const REVIEW_TYPES = [
+        "Executive",
+        "Technical",
+        "Operational",
+        "Analytical",
+      ];
+      const ENGINE_MODES = [
+        "Descriptive",
+        "Diagnostic",
+        "Predictive",
+        "Prescriptive",
+      ];
+
+      /* ================== Helpers ================== */
+      // Strip fenced code if model wraps markdown in ```lang ... ```
+      function cleanMarkdown(md) {
+        if (!md) return "";
+        return md.replace(/^```[a-z]*\s*/i, "").replace(/```$/i, "");
+      }
+
+      // Session history helpers (store whole chat; send last 5 messages)
+      const SKEY = "convAnalyst.history";
+      function loadHistory() {
+        try {
+          return JSON.parse(sessionStorage.getItem(SKEY)) || [];
+        } catch {
+          return [];
+        }
+      }
+      function saveHistory(arr) {
+        sessionStorage.setItem(SKEY, JSON.stringify(arr));
+      }
+      function appendTurn(role, content) {
+        const h = loadHistory();
+        h.push({ role, content });
+        // keep a reasonable cap (e.g., last 40 messages)
+        const trimmed = h.slice(-40);
+        saveHistory(trimmed);
+        return trimmed;
+      }
+      function lastNMessages(arr, n = 5) {
+        // send only the last n messages (your spec: "up to 5 history")
+        return arr.slice(-n);
+      }
+
+      // Outside click hook
+      function useOnClickOutside(ref, handler) {
+        useEffect(() => {
+          const listener = (e) => {
+            if (!ref.current || ref.current.contains(e.target)) return;
+            handler(e);
+          };
+          document.addEventListener("mousedown", listener);
+          return () => document.removeEventListener("mousedown", listener);
+        }, [ref, handler]);
+      }
+
+      // Modern multiselect (no checkboxes)
+      function MultiSelect({
+        options,
+        value,
+        onChange,
+        placeholder = "Select…",
+      }) {
+        const [open, setOpen] = useState(false);
+        const rootRef = useRef(null);
+        useOnClickOutside(rootRef, () => setOpen(false));
+
+        const toggle = (opt) => {
+          const set = new Set(value);
+          set.has(opt) ? set.delete(opt) : set.add(opt);
+          onChange(Array.from(set));
+        };
+        const remove = (opt) => onChange(value.filter((v) => v !== opt));
+
+        return (
+          <div ref={rootRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setOpen((v) => !v)}
+              className={`w-full min-h-[44px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-left shadow-smooth transition focus:outline-none focus:ring-2 focus:ring-indigo-500 ${
+                value.length ? "" : "text-slate-400"
+              }`}
+            >
+              <div className="flex flex-wrap gap-2">
+                {value.length === 0 && (
+                  <span className="text-slate-400">{placeholder}</span>
+                )}
+                {value.map((v) => (
+                  <span
+                    key={v}
+                    className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-sm text-indigo-700"
+                  >
+                    {v}
+                    <span
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        remove(v);
+                      }}
+                      className="cursor-pointer hover:text-indigo-900"
+                    >
+                      &times;
+                    </span>
+                  </span>
+                ))}
+              </div>
+            </button>
+            <div
+              className={`absolute z-20 mt-2 w-full rounded-xl border border-slate-200 bg-white p-2 shadow-xl transition ${
+                open
+                  ? "opacity-100 translate-y-0"
+                  : "pointer-events-none opacity-0 -translate-y-1"
+              }`}
+            >
+              <div className="max-h-56 overflow-auto">
+                {options.map((opt) => {
+                  const selected = value.includes(opt);
+                  return (
+                    <div
+                      key={opt}
+                      onClick={() => toggle(opt)}
+                      className={`cursor-pointer rounded-lg px-3 py-2 transition hover:bg-slate-50 ${
+                        selected ? "bg-indigo-50 border border-indigo-100" : ""
+                      }`}
+                    >
+                      <div className="text-sm">{opt}</div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      // Chat bubble
+      function Bubble({ role, children }) {
+        const isUser = role === "user";
+        return (
+          <div
+            className={`mb-3 flex ${
+              isUser ? "justify-end" : "justify-start"
+            } fade-in`}
+          >
+            <div
+              className={`max-w-[85%] rounded-2xl px-4 py-3 shadow-smooth border ${
+                isUser
+                  ? "bg-indigo-600 text-white border-indigo-600"
+                  : "bg-white text-slate-900 border-slate-200"
+              }`}
+            >
+              <div className="text-xs mb-1 opacity-80">
+                {isUser ? "You" : "Edge Assistant"}
+              </div>
+              <div
+                className={`text-[13.5px] leading-6 ${
+                  isUser ? "" : "prose prose-slate max-w-none"
+                }`}
+              >
+                {children}
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      /* ================== App ================== */
+      function App() {
+        // Controls
+        const [mode, setMode] = useState("preset");
+        const [presetKey, setPresetKey] = useState("");
+        const [reviewType, setReviewType] = useState("");
+        const [engineModes, setEngineModes] = useState([]);
+
+        const [apps, setApps] = useState([]);
+        const [appNames, setAppNames] = useState([]); // multi-select
+        const [timeUnit, setTimeUnit] = useState(6);
+        const [timeFrame, setTimeFrame] = useState("hour");
+
+        // Chat
+        const [chatInput, setChatInput] = useState("");
+        const [chat, setChat] = useState(loadHistory());
+        const [loading, setLoading] = useState(false);
+        const [controller, setController] = useState(null);
+
+        // Fetch app names
+        useEffect(() => {
+          let cancelled = false;
+          (async () => {
+            try {
+              const resp = await fetch(ENDPOINTS.apps, { cache: "no-store" });
+              const data = resp.ok ? await resp.json() : [];
+              const list = Array.isArray(data) ? data.filter(Boolean) : [];
+              if (!cancelled) {
+                setApps(list);
+                // default to first app selected
+                setAppNames(list.length ? [list[0]] : []);
+              }
+            } catch {
+              if (!cancelled) {
+                setApps([]);
+                setAppNames([]);
+              }
+            }
+          })();
+          return () => {
+            cancelled = true;
+          };
+        }, []);
+
+        // Mirror preset into read-only fields (display & payload)
+        useEffect(() => {
+          if (mode === "preset" && presetKey && PRESETS[presetKey]) {
+            setReviewType(PRESETS[presetKey].review_type);
+            setEngineModes(PRESETS[presetKey].engine_modes);
+          }
+        }, [mode, presetKey]);
+
+        const logRef = React.useRef(null);
+        React.useEffect(() => {
+          const el = logRef.current;
+          if (el) el.scrollTop = el.scrollHeight; // auto-scroll to bottom
+        }, [chat, loading]); // re-run when chat updates or while streaming
+
+        const canSend = useMemo(() => {
+          if (
+            !chatInput.trim() ||
+            appNames.length === 0 ||
+            !timeUnit ||
+            !timeFrame
+          )
+            return false;
+          if (mode === "preset") return !!presetKey;
+          if (mode === "custom") return !!reviewType && engineModes.length > 0;
+          return false;
+        }, [
+          chatInput,
+          appNames,
+          timeUnit,
+          timeFrame,
+          mode,
+          presetKey,
+          reviewType,
+          engineModes,
+        ]);
+
+        const buildPayload = () => {
+          const base = {
+            app_name: appNames, // <-- multi-select
+            time_unit: Number(timeUnit),
+            time_frame: timeFrame,
+            chat: chatInput.trim(),
+            chat_history: lastNMessages(chat, 10), // <-- send last 10 messages (role/content)
+          };
+          if (mode === "preset") return { ...base, preset: presetKey };
+          return {
+            ...base,
+            review_type: reviewType,
+            engine_types: engineModes,
+          };
+        };
+
+        const send = async () => {
+          if (!canSend || loading) return;
+          setLoading(true);
+
+          // append user turn (session + UI)
+          const userMsg = chatInput.trim();
+          setChatInput("");
+          const afterUser = appendTurn("user", userMsg);
+          setChat(afterUser);
+
+          // build payload with last 5 messages
+          const body = buildPayload();
+          const abort = new AbortController();
+          setController(abort);
+
+          try {
+            const resp = await fetch(ENDPOINTS.chat, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(body),
+              signal: abort.signal,
+            });
+            if (!resp.ok) {
+              const err = await resp.text();
+              const errText = `Error ${resp.status}: ${err}`;
+              const afterErr = appendTurn("assistant", errText);
+              setChat(afterErr);
+              return;
+            }
+
+            // create empty assistant bubble for streaming
+            let streamed = "";
+            setChat((prev) => [...prev, { role: "assistant", content: "" }]);
+
+            const reader = resp.body.getReader();
+            const decoder = new TextDecoder();
+            let done, value;
+            while (true) {
+              ({ done, value } = await reader.read());
+              if (done) break;
+              const chunk = decoder.decode(value, { stream: true });
+              streamed += chunk;
+              setChat((prev) => {
+                const copy = prev.slice();
+                const last = copy[copy.length - 1];
+                if (last && last.role === "assistant") last.content = streamed;
+                return copy;
+              });
+              await new Promise(requestAnimationFrame);
+            }
+
+            // persist final assistant content
+            const final = loadHistory();
+            if (final.length && final[final.length - 1].role === "assistant") {
+              final[final.length - 1].content = streamed;
+            } else {
+              final.push({ role: "assistant", content: streamed });
+            }
+            saveHistory(final);
+            setChat(final);
+          } catch (e) {
+            if (e.name !== "AbortError") {
+              const after = appendTurn(
+                "assistant",
+                `Network error: ${String(e)}`
+              );
+              setChat(after);
+            }
+          } finally {
+            setLoading(false);
+            setController(null);
+          }
+        };
+
+        const stop = () => {
+          if (controller) controller.abort();
+        };
+
+        const clearChat = () => {
+          saveHistory([]);
+          setChat([]);
+        };
+
+        const downloadTranscript = () => {
+          const text = chat
+            .map((m) => `${m.role.toUpperCase()}: ${m.content}`)
+            .join("\n\n");
+          const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `conversation-${Date.now()}.txt`;
+          a.click();
+          URL.revokeObjectURL(url);
+        };
+
+        return (
+          <div>
+            {/* Header */}
+            <header className="glass border-b border-slate-200">
+              <div className="mx-auto flex max-w-6xl items-center justify-center p-5">
+                <div className="text-center">
+                  <h1 className="text-lg font-semibold tracking-tight">
+                    Conversational Analyst
+                  </h1>
+                  <p className="text-lg text-slate-500">
+                    Chat with the analyst. Analyses up to 5 days of telemetry.
+                  </p>
+                </div>
+              </div>
+            </header>
+
+            {/* Main */}
+            <main className="mx-auto max-w-6xl p-4 md:p-6">
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+                {/* Left: Controls */}
+                <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-smooth flex flex-col">
+                  <div className="flex-1">
+                    <h2 className="mb-3 text-base font-semibold">Settings</h2>
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                      {/* Mode */}
+                      <div className="fade-in">
+                        <label className="mb-1 block text-xs font-medium text-slate-600">
+                          Mode
+                        </label>
+                        <select
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-smooth transition focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                          value={mode}
+                          onChange={(e) => setMode(e.target.value)}
+                        >
+                          <option value="preset">Preset</option>
+                          <option value="custom">Custom</option>
+                        </select>
+                      </div>
+
+                      {/* Preset */}
+                      <div className="fade-in">
+                        <label className="mb-1 block text-xs font-medium text-slate-600">
+                          Preset{" "}
+                          {mode === "preset" ? "(required)" : "(disabled)"}
+                        </label>
+                        <select
+                          disabled={mode !== "preset"}
+                          className={`w-full rounded-xl border px-3 py-2 shadow-smooth transition focus:outline-none ${
+                            mode === "preset"
+                              ? "border-slate-200 bg-white focus:ring-2 focus:ring-indigo-500"
+                              : "border-slate-100 bg-slate-50 text-slate-400"
+                          }`}
+                          value={presetKey}
+                          onChange={(e) => setPresetKey(e.target.value)}
+                        >
+                          <option value="">Select a preset</option>
+                          {Object.keys(PRESETS).map((k) => (
+                            <option key={k} value={k}>
+                              {PRESETS[k].tag}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {/* Review Type */}
+                      <div className="fade-in">
+                        <label className="mb-1 block text-xs font-medium text-slate-600">
+                          Review Type
+                        </label>
+                        <select
+                          disabled={mode !== "custom"}
+                          className={`w-full rounded-xl border px-3 py-2 shadow-smooth transition focus:outline-none ${
+                            mode === "custom"
+                              ? "border-slate-200 bg-white focus:ring-2 focus:ring-indigo-500"
+                              : "border-slate-100 bg-slate-50 text-slate-400"
+                          }`}
+                          value={reviewType}
+                          onChange={(e) => setReviewType(e.target.value)}
+                        >
+                          <option value="">Select review</option>
+                          {REVIEW_TYPES.map((v) => (
+                            <option key={v} value={v}>
+                              {v}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {/* Engine Modes */}
+                      <div className="fade-in">
+                        <label className="mb-1 block text-xs font-medium text-slate-600">
+                          Engine Modes
+                        </label>
+                        <div
+                          className={`${
+                            mode === "custom"
+                              ? ""
+                              : "pointer-events-none opacity-60"
+                          }`}
+                        >
+                          <MultiSelect
+                            options={ENGINE_MODES}
+                            value={engineModes}
+                            onChange={setEngineModes}
+                            placeholder="Select engine modes"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Time Unit */}
+                      <div className="fade-in">
+                        <label className="mb-1 block text-xs font-medium text-slate-600">
+                          Time Unit
+                        </label>
+                        <input
+                          type="number"
+                          min="1"
+                          step="1"
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-smooth transition focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                          value={timeUnit}
+                          onChange={(e) => setTimeUnit(e.target.value)}
+                        />
+                        <p className="mt-1 text-xs text-slate-500">
+                          Relative window size (e.g., 6 hours).
+                        </p>
+                      </div>
+
+                      {/* Time Frame */}
+                      <div className="fade-in">
+                        <label className="mb-1 block text-xs font-medium text-slate-600">
+                          Time Frame
+                        </label>
+                        <select
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-smooth transition focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                          value={timeFrame}
+                          onChange={(e) => setTimeFrame(e.target.value)}
+                        >
+                          <option value="day">day</option>
+                          <option value="hour">hour</option>
+                          <option value="minute">minute</option>
+                        </select>
+                      </div>
+
+                      {/* App Names (multi) */}
+                      <div className="fade-in col-span-2">
+                        <label className="mb-1 block text-xs font-medium text-slate-600">
+                          Application Name
+                        </label>
+                        <MultiSelect
+                          options={apps}
+                          value={appNames}
+                          onChange={setAppNames}
+                          placeholder="Select applications"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Summary */}
+                    <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 mb-5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-full bg-slate-100 px-3 py-1 text-sm">
+                          Mode: <b>{mode === "preset" ? "Preset" : "Custom"}</b>
+                        </span>
+                        {mode === "preset" &&
+                          presetKey &&
+                          PRESETS[presetKey] && (
+                            <>
+                              <span className="rounded-full bg-slate-100 px-3 py-1 text-sm">
+                                Preset: <b>{PRESETS[presetKey].tag}</b>
+                              </span>
+                              <span className="rounded-full bg-slate-100 px-3 py-1 text-sm">
+                                Review: <b>{PRESETS[presetKey].review_type}</b>
+                              </span>
+                              <span className="rounded-full bg-slate-100 px-3 py-1 text-sm">
+                                Engines:{" "}
+                                <b>
+                                  {PRESETS[presetKey].engine_modes.join(", ")}
+                                </b>
+                              </span>
+                            </>
+                          )}
+                        {mode === "custom" && (
+                          <>
+                            <span className="rounded-full bg-slate-100 px-3 py-1 text-sm">
+                              Review: <b>{reviewType || "—"}</b>
+                            </span>
+                            <span className="rounded-full bg-slate-100 px-3 py-1 text-sm">
+                              Engines:{" "}
+                              <b>
+                                {engineModes.length
+                                  ? engineModes.join(", ")
+                                  : "—"}
+                              </b>
+                            </span>
+                          </>
+                        )}
+                        <span className="rounded-full bg-slate-100 px-3 py-1 text-sm">
+                          Apps:{" "}
+                          <b>{appNames.length ? appNames.join(", ") : "—"}</b>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Bottom controls in left card (optional) */}
+                  <div className="mt-auto pt-4 border-t border-slate-200 flex gap-3 flex-wrap">
+                    <button
+                      onClick={downloadTranscript}
+                      disabled={!chat.length}
+                      className={`rounded-xl px-4 py-2.5 transition focus:outline-none focus:ring-2 focus:ring-slate-300 ${
+                        chat.length
+                          ? "border border-slate-200 bg-white hover:bg-slate-50"
+                          : "border border-slate-100 bg-slate-100 text-slate-400 cursor-not-allowed"
+                      }`}
+                    >
+                      Download .txt
+                    </button>
+                    <button
+                      onClick={clearChat}
+                      className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 transition hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-slate-300"
+                    >
+                      Clear Chat
+                    </button>
+                  </div>
+                </section>
+
+                {/* Right: Chat */}
+                <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-smooth flex flex-col h-[80vh] min-h-0">
+                  <h2 className="mb-3 text-base font-semibold">Conversation</h2>
+
+                  {/* Chat log */}
+                  <div
+                    ref={logRef}
+                    className="flex-1 overflow-auto overscroll-contain rounded-xl border border-slate-200 bg-slate-50 p-4 min-h-0"
+                  >
+                    {chat.length === 0 && (
+                      <div className="text-slate-400">
+                        Your conversation will appear here…
+                      </div>
+                    )}
+                    {chat.map((m, idx) => (
+                      <Bubble key={idx} role={m.role}>
+                        {m.role === "assistant" ? (
+                          <div
+                            dangerouslySetInnerHTML={ {
+                              __html: DOMPurify.sanitize(
+                                marked.parse(cleanMarkdown(m.content || ""))
+                              ),
+                            } }
+                          />
+                        ) : (
+                          <pre
+                            className="whitespace-pre-wrap text-[13.5px] leading-6"
+                            style={ { fontFamily: "var(--mono)" } }
+                          >
+                            {m.content}
+                          </pre>
+                        ) }
+                      </Bubble>
+                    )) }
+                  </div>
+
+                  {/* Input row (bottom) */}
+                  <div className="mt-4 flex gap-2">
+                    <input
+                      value={chatInput}
+                      onChange={(e) => setChatInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") send();
+                      }}
+                      placeholder="Ask about spikes, risks, forecasts…"
+                      className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-3 shadow-smooth transition focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                    <button
+                      onClick={send}
+                      disabled={!canSend || loading}
+                      className={`rounded-xl px-4 py-2.5 text-white transition shadow-smooth ${
+                        !canSend || loading
+                          ? "bg-indigo-300 cursor-not-allowed"
+                          : "bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      }`}
+                    >
+                      {loading ? "Streaming…" : "Send"}
+                    </button>
+                    {loading && (
+                      <button
+                        onClick={stop}
+                        className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-rose-700 transition hover:bg-rose-100 focus:outline-none focus:ring-2 focus:ring-rose-300"
+                      >
+                        Stop
+                      </button>
+                    )}
+                  </div>
+                </section>
+              </div>
+            </main>
+
+            <footer className="mx-auto max-w-6xl p-6 text-center text-xs text-slate-500">
+              · Conversational Analyst ·
+            </footer>
+          </div>
+        );
+      }
+
+      ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+    </script>
+  </body>
+</html>

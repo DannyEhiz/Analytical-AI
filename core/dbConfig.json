@@ -1,0 +1,9 @@
+{ "server": "20.99.233.193",
+  "client_db": "EDGE_DB",
+  "dbUsername": "analysisdev",
+  "dbPassword": "analysisdevadmin",
+  "driver": "ODBC Driver 17 for SQL Server",
+  "port": 1433
+}
+
+

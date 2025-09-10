@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Auto Analyst System</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        .typewriter {
+            overflow: hidden;
+            border-right: .15em solid #4f46e5;
+            white-space: pre-wrap;
+            margin: 0 auto;
+            letter-spacing: .15em;
+            animation: 
+                blink-caret .75s step-end infinite;
+        }
+        
+        @keyframes blink-caret {
+            from, to { border-color: transparent }
+            50% { border-color: #4f46e5; }
+        }
+        
+        .scrollbar-hide::-webkit-scrollbar {
+            display: none;
+        }
+        
+        .scrollbar-hide {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+        
+        .fade-in {
+            animation: fadeIn 0.3s ease-in;
+        }
+        
+        @keyframes fadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+        }
+    </style>
+</head>
+<body class="bg-gray-50">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        const AutoAnalystSystem = () => {
+            // Preset options
+            const presetOptions = [
+                "ceo_brief", "exec_risk_radar", "board_snapshot", "ops_standups", "sre_triage", 
+                "capacity_watch", "on_call_pager", "eng_deep_dive", "perf_tuning_kit", 
+                "forecast_and_plan", "analyst_story", "trend_what_if", "rca_report", 
+                "optimization_playbook"
+            ];
+            
+            // Review types
+            const reviewTypes = ["Executive", "Technical", "Operational", "Analytical"];
+            
+            // Engine modes
+            const engineModes = ["Descriptive", "Diagnostic", "Predictive", "Prescriptive"];
+            
+            // App names (sample data)
+            const appNames = ["App 1", "App 2", "App 3", "App 4", "App 5"];
+            
+            // Preset configurations
+            const presetConfigs = {
+                "ceo_brief": {
+                    "tag": "CEO Brief",
+                    "review_type": "Executive",
+                    "engine_modes": ["Descriptive", "Prescriptive"]
+                },
+                "exec_risk_radar": {
+                    "tag": "Exec Risk Radar",
+                    "review_type": "Executive",
+                    "engine_modes": ["Diagnostic", "Prescriptive"]
+                },
+                "board_snapshot": {
+                    "tag": "Board Snapshot",
+                    "review_type": "Executive",
+                    "engine_modes": ["Descriptive"]
+                },
+                "ops_standups": {
+                    "tag": "Ops Standup",
+                    "review_type": "Operational",
+                    "engine_modes": ["Descriptive", "Prescriptive"]
+                },
+                "sre_triage": {
+                    "tag": "SRE Triage",
+                    "review_type": "Operational",
+                    "engine_modes": ["Diagnostic", "Prescriptive"]
+                },
+                "capacity_watch": {
+                    "tag": "Capacity Watch",
+                    "review_type": "Operational",
+                    "engine_modes": ["Predictive", "Prescriptive"]
+                },
+                "on_call_pager": {
+                    "tag": "On-call Pager",
+                    "review_type": "Operational",
+                    "engine_modes": ["Diagnostic"]
+                },
+                "eng_deep_dive": {
+                    "tag": "Eng Deep Dive",
+                    "review_type": "Technical",
+                    "engine_modes": ["Descriptive", "Diagnostic", "Predictive"]
+                },
+                "perf_tuning_kit": {
+                    "tag": "Perf Tuning Kit",
+                    "review_type": "Technical",
+                    "engine_modes": ["Diagnostic", "Prescriptive"]
+                },
+                "forecast_and_plan": {
+                    "tag": "Forecast & Plan",
+                    "review_type": "Technical",
+                    "engine_modes": ["Predictive", "Prescriptive"]
+                },
+                "analyst_story": {
+                    "tag": "Analyst Story",
+                    "review_type": "Analytical",
+                    "engine_modes": ["Descriptive", "Diagnostic"]
+                },
+                "trend_what_if": {
+                    "tag": "Trend + What-if",
+                    "review_type": "Analytical",
+                    "engine_modes": ["Descriptive", "Predictive"]
+                },
+                "rca_report": {
+                    "tag": "RCA Report",
+                    "review_type": "Analytical",
+                    "engine_modes": ["Diagnostic"]
+                },
+                "optimization_playbook": {
+                    "tag": "Optimization Playbook",
+                    "review_type": "Analytical",
+                    "engine_modes": ["Prescriptive"]
+                }
+            };
+
+            // State
+            const [mode, setMode] = useState("preset");
+            const [selectedPreset, setSelectedPreset] = useState("");
+            const [selectedReviewType, setSelectedReviewType] = useState("");
+            const [selectedEngineModes, setSelectedEngineModes] = useState([]);
+            const [selectedDate, setSelectedDate] = useState("");
+            const [selectedTime, setSelectedTime] = useState("");
+            const [selectedApp, setSelectedApp] = useState("");
+            const [isLoading, setIsLoading] = useState(false);
+            const [responseText, setResponseText] = useState("");
+            const [isTyping, setIsTyping] = useState(false);
+            
+            // Update review type and engine modes when preset changes
+            useEffect(() => {
+                if (mode === "preset" && selectedPreset) {
+                    const config = presetConfigs[selectedPreset];
+                    setSelectedReviewType(config.review_type);
+                    setSelectedEngineModes(config.engine_modes);
+                }
+            }, [selectedPreset, mode]);
+            
+            // Reset custom selections when switching to preset
+            useEffect(() => {
+                if (mode === "preset") {
+                    setSelectedReviewType("");
+                    setSelectedEngineModes([]);
+                }
+            }, [mode]);
+            
+            // Typewriter effect for response
+            useEffect(() => {
+                if (responseText && isTyping) {
+                    const timer = setTimeout(() => {
+                        setResponseText(prev => {
+                            const nextChar = prev.length < responseText.length ? 
+                                responseText[prev.length] : '';
+                            return prev + nextChar;
+                        });
+                        
+                        if (responseText.length === responseText.length) {
+                            setIsTyping(false);
+                        }
+                    }, 20);
+                    
+                    return () => clearTimeout(timer);
+                }
+            }, [responseText, isTyping]);
+            
+            // Simulate API call
+            const sendRequest = () => {
+                setIsLoading(true);
+                setResponseText("");
+                
+                // Prepare payload
+                const payload = {
+                    mode,
+                    ...(mode === "preset" && { preset: selectedPreset }),
+                    ...(mode === "custom" && { 
+                        reviewType: selectedReviewType,
+                        engineModes: selectedEngineModes
+                    }),
+                    date: selectedDate,
+                    time: selectedTime,
+                    appName: selectedApp
+                };
+                
+                console.log("Sending payload:", payload);
+                
+                // Simulate API response with typewriter effect
+                setTimeout(() => {
+                    const sampleResponse = `Auto Analyst Report Generated Successfully:\n\n` + 
+                        `Analysis for ${selectedApp || "selected application"} with ${mode === "preset" ? 
+                        `${presetConfigs[selectedPreset]?.tag || "selected preset"}` : 
+                        `${selectedReviewType} review and ${selectedEngineModes.join(", ")} modes`}.\n\n` +
+                        `Date: ${selectedDate || "N/A"} at ${selectedTime || "N/A"}\n\n` +
+                        `Detailed analysis would appear here with insights, recommendations, ` +
+                        `and actionable items based on the selected parameters. The system ` +
+                        `would generate comprehensive reports tailored to the specific needs ` +
+                        `of the request.`;
+                    
+                    setIsTyping(true);
+                    setResponseText("");
+                    
+                    setTimeout(() => {
+                        setResponseText(sampleResponse);
+                        setIsLoading(false);
+                    }, 300);
+                }, 1500);
+            };
+            
+            // Toggle engine mode selection
+            const toggleEngineMode = (mode) => {
+                if (selectedEngineModes.includes(mode)) {
+                    setSelectedEngineModes(selectedEngineModes.filter(m => m !== mode));
+                } else {
+                    setSelectedEngineModes([...selectedEngineModes, mode]);
+                }
+            };
+            
+            return (
+                <div className="min-h-screen p-4 md:p-8">
+                    <div className="max-w-6xl mx-auto bg-white rounded-xl shadow-md overflow-hidden">
+                        {/* Header */}
+                        <div className="bg-indigo-600 p-6 text-white">
+                            <h1 className="text-2xl md:text-3xl font-bold">
+                                <i className="fas fa-robot mr-2"></i> Auto Analyst System
+                            </h1>
+                            <p className="mt-2 text-indigo-100">
+                                Generate automated analysis reports with AI-powered insights
+                            </p>
+                        </div>
+                        
+                        {/* Main Content */}
+                        <div className="p-6 md:p-8">
+                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                                {/* Left Panel - Controls */}
+                                <div className="space-y-6">
+                                    {/* Mode Selection */}
+                                    <div className="space-y-2">
+                                        <label className="block text-sm font-medium text-gray-700">
+                                            Analysis Mode
+                                        </label>
+                                        <select
+                                            className="w-full p-2 border border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500"
+                                            value={mode}
+                                            onChange={(e) => setMode(e.target.value)}
+                                        >
+                                            <option value="preset">Use Preset</option>
+                                            <option value="custom">Custom Configuration</option>
+                                        </select>
+                                    </div>
+                                    
+                                    {/* Preset Selection (visible when mode is preset) */}
+                                    {mode === "preset" && (
+                                        <div className="space-y-2 fade-in">
+                                            <label className="block text-sm font-medium text-gray-700">
+                                                Preset Analysis Types
+                                            </label>
+                                            <select
+                                                className="w-full p-2 border border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500"
+                                                value={selectedPreset}
+                                                onChange={(e) => setSelectedPreset(e.target.value)}
+                                            >
+                                                <option value="">Select a preset</option>
+                                                {presetOptions.map((option) => (
+                                                    <option key={option} value={option}>
+                                                        {presetConfigs[option]?.tag || option}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                    )}
+                                    
+                                    {/* Review Type (visible when mode is custom) */}
+                                    {mode === "custom" && (
+                                        <div className="space-y-2 fade-in">
+                                            <label className="block text-sm font-medium text-gray-700">
+                                                Review Type
+                                            </label>
+                                            <select
+                                                className="w-full p-2 border border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500"
+                                                value={selectedReviewType}
+                                                onChange={(e) => setSelectedReviewType(e.target.value)}
+                                            >
+                                                <option value="">Select review type</option>
+                                                {reviewTypes.map((type) => (
+                                                    <option key={type} value={type}>{type}</option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                    )}
+                                    
+                                    {/* Engine Modes (visible when mode is custom) */}
+                                    {mode === "custom" && (
+                                        <div className="space-y-2 fade-in">
+                                            <label className="block text-sm font-medium text-gray-700">
+                                                Engine Modes (Select one or more)
+                                            </label>
+                                            <div className="grid grid-cols-2 gap-2">
+                                                {engineModes.map((engineMode) => (
+                                                    <div key={engineMode} className="flex items-center">
+                                                        <input
+                                                            type="checkbox"
+                                                            id={`engine-${engineMode}`}
+                                                            checked={selectedEngineModes.includes(engineMode)}
+                                                            onChange={() => toggleEngineMode(engineMode)}
+                                                            className="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300 rounded"
+                                                        />
+                                                        <label htmlFor={`engine-${engineMode}`} className="ml-2 text-sm text-gray-700">
+                                                            {engineMode}
+                                                        </label>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
+                                    
+                                    {/* Current Selection Display */}
+                                    <div className="p-4 bg-gray-50 rounded-lg border border-gray-200">
+                                        <h3 className="text-sm font-medium text-gray-700 mb-2">Current Selection</h3>
+                                        <p className="text-sm">
+                                            {mode === "preset" && selectedPreset ? (
+                                                <>
+                                                    <span className="font-medium">Preset:</span> {presetConfigs[selectedPreset]?.tag}<br />
+                                                    <span className="font-medium">Review Type:</span> {selectedReviewType}<br />
+                                                    <span className="font-medium">Engine Modes:</span> {selectedEngineModes.join(", ")}
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <span className="font-medium">Mode:</span> Custom<br />
+                                                    <span className="font-medium">Review Type:</span> {selectedReviewType || "Not selected"}<br />
+                                                    <span className="font-medium">Engine Modes:</span> {selectedEngineModes.length > 0 ? selectedEngineModes.join(", ") : "Not selected"}
+                                                </>
+                                            )}
+                                        </p>
+                                    </div>
+                                    
+                                    {/* Date and Time Selection */}
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                        <div className="space-y-2">
+                                            <label className="block text-sm font-medium text-gray-700">
+                                                Date
+                                            </label>
+                                            <input
+                                                type="date"
+                                                className="w-full p-2 border border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500"
+                                                value={selectedDate}
+                                                onChange={(e) => setSelectedDate(e.target.value)}
+                                            />
+                                        </div>
+                                        <div className="space-y-2">
+                                            <label className="block text-sm font-medium text-gray-700">
+                                                Time
+                                            </label>
+                                            <input
+                                                type="time"
+                                                className="w-full p-2 border border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500"
+                                                value={selectedTime}
+                                                onChange={(e) => setSelectedTime(e.target.value)}
+                                            />
+                                        </div>
+                                    </div>
+                                    
+                                    {/* App Selection */}
+                                    <div className="space-y-2">
+                                        <label className="block text-sm font-medium text-gray-700">
+                                            Application
+                                        </label>
+                                        <select
+                                            className="w-full p-2 border border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500"
+                                            value={selectedApp}
+                                            onChange={(e) => setSelectedApp(e.target.value)}
+                                        >
+                                            <option value="">Select an application</option>
+                                            {appNames.map((app) => (
+                                                <option key={app} value={app}>{app}</option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                    
+                                    {/* Submit Button */}
+                                    <button
+                                        onClick={sendRequest}
+                                        disabled={isLoading || 
+                                            (mode === "preset" && !selectedPreset) || 
+                                            (mode === "custom" && (!selectedReviewType || selectedEngineModes.length === 0)) ||
+                                            !selectedApp
+                                        }
+                                        className={`w-full py-3 px-4 rounded-md shadow-sm text-white font-medium focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 ${
+                                            isLoading || 
+                                            (mode === "preset" && !selectedPreset) || 
+                                            (mode === "custom" && (!selectedReviewType || selectedEngineModes.length === 0)) ||
+                                            !selectedApp
+                                                ? "bg-indigo-400 cursor-not-allowed"
+                                                : "bg-indigo-600 hover:bg-indigo-700"
+                                        }`}
+                                    >
+                                        {isLoading ? (
+                                            <span className="flex items-center justify-center">
+                                                <i className="fas fa-spinner fa-spin mr-2"></i> Generating Report...
+                                            </span>
+                                        ) : (
+                                            <span>
+                                                <i className="fas fa-play mr-2"></i> Generate Analysis
+                                            </span>
+                                        )}
+                                    </button>
+                                </div>
+                                
+                                {/* Right Panel - Output */}
+                                <div className="space-y-4">
+                                    <h2 className="text-lg font-medium text-gray-900">
+                                        Analysis Output
+                                    </h2>
+                                    <div className="h-96 border border-gray-300 rounded-lg bg-gray-50 p-4 overflow-y-auto scrollbar-hide">
+                                        {responseText ? (
+                                            <div className="typewriter whitespace-pre-wrap">
+                                                {responseText}
+                                            </div>
+                                        ) : isLoading ? (
+                                            <div className="flex items-center justify-center h-full">
+                                                <div className="text-center">
+                                                    <i className="fas fa-spinner fa-spin text-4xl text-indigo-500 mb-2"></i>
+                                                    <p className="text-gray-600">Generating analysis...</p>
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            <div className="flex items-center justify-center h-full">
+                                                <div className="text-center text-gray-500">
+                                                    <i className="fas fa-file-alt text-4xl mb-2"></i>
+                                                    <p>Your analysis report will appear here</p>
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+                                    
+                                    {responseText && (
+                                        <div className="flex justify-end space-x-3">
+                                            <button
+                                                className="px-4 py-2 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
+                                            >
+                                                <i className="fas fa-download mr-2"></i> Download PDF
+                                            </button>
+                                            <button
+                                                className="px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
+                                            >
+                                                <i className="fas fa-share-alt mr-2"></i> Share Report
+                                            </button>
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    {/* Footer */}
+                    <div className="mt-6 text-center text-gray-500 text-sm">
+                        <p>Auto Analyst System v1.0 · Powered by AI Analytics</p>
+                    </div>
+                </div>
+            );
+        };
+
+        ReactDOM.render(<AutoAnalystSystem />, document.getElementById('root'));
+    </script>
+</body>
+</html>
